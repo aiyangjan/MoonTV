@@ -397,6 +397,10 @@ function PlayPageClient() {
     return Math.round(score * 100) / 100; // 保留两位小数
   };
 
+  // 影幕站网页播放地址（不能当 m3u8 喂给 Artplayer）
+  const isKinoWebPlayUrl = (url: string) =>
+    /kino\.orgnal\.cn\/#\/play\//i.test(url || '');
+
   // 更新视频地址
   const updateVideoUrl = (
     detailData: SearchResult | null,
@@ -411,6 +415,11 @@ function PlayPageClient() {
       return;
     }
     const newUrl = detailData?.episodes[episodeIndex] || '';
+    if (isKinoWebPlayUrl(newUrl)) {
+      // Cloudflare 上拿不到维语 m3u8 时详情会回落为影幕直链 → 整页跳转
+      window.location.replace(newUrl);
+      return;
+    }
     if (newUrl !== videoUrl) {
       setVideoUrl(newUrl);
     }
@@ -733,6 +742,16 @@ function PlayPageClient() {
       }
 
       console.log(detailData.source, detailData.id);
+
+      // 维语源无 m3u8、仅有影幕网页链：立刻跳转，避免 Artplayer/HLS 误请求
+      const firstEp = detailData.episodes?.[0] || '';
+      if (
+        detailData.source === 'localkino' &&
+        /kino\.orgnal\.cn\/#\/play\//i.test(firstEp)
+      ) {
+        window.location.replace(firstEp);
+        return;
+      }
 
       setNeedPrefer(false);
       setCurrentSource(detailData.source);
@@ -1213,12 +1232,9 @@ function PlayPageClient() {
       return;
     }
 
-    // 维语源在 Cloudflare 上拿不到 m3u8 时，episodes 会是影幕站直链 → 跳转观看
-    if (
-      currentSource === 'localkino' &&
-      /kino\.orgnal\.cn\/#\/play\//i.test(videoUrl)
-    ) {
-      window.location.href = videoUrl;
+    // 双保险：影幕网页链绝不能进 Artplayer
+    if (isKinoWebPlayUrl(videoUrl)) {
+      window.location.replace(videoUrl);
       return;
     }
     console.log(videoUrl);

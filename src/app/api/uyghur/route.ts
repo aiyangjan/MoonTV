@@ -72,7 +72,37 @@ export async function GET(request: Request) {
     'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
   };
 
-  // 1) 优先本地 provide（开发机 / Tunnel）
+  // 1) 线上公开列表优先（Cloudflare 可达）
+  try {
+    const publicData = await fetchKinoPublicMovies({
+      typeId,
+      page,
+      pageSize,
+      keyword,
+    });
+
+    if (publicData.list.length > 0 || publicData.total > 0) {
+      return NextResponse.json(
+        {
+          code: 200,
+          message: '获取成功',
+          list: publicData.list.map((item) => ({
+            ...item,
+            source: 'localkino',
+            source_name: '维语影院',
+          })),
+          page: publicData.page,
+          pagecount: publicData.pagecount,
+          total: publicData.total,
+        },
+        { headers: cacheHeaders }
+      );
+    }
+  } catch {
+    // fall through to local provide
+  }
+
+  // 2) 开发机 / Tunnel：本地 provide
   const localParams = new URLSearchParams({
     ac: 'list',
     pg: String(page),
@@ -89,39 +119,12 @@ export async function GET(request: Request) {
         return NextResponse.json(mapLocalList(data), { headers: cacheHeaders });
       }
     } catch {
-      // fall through to public API
+      // ignore
     }
   }
 
-  // 2) 回退线上 kino.orgnal.cn 公开列表（Cloudflare 可用）
-  try {
-    const publicData = await fetchKinoPublicMovies({
-      typeId,
-      page,
-      pageSize,
-      keyword,
-    });
-
-    return NextResponse.json(
-      {
-        code: 200,
-        message: '获取成功',
-        list: publicData.list.map((item) => ({
-          ...item,
-          source: 'localkino',
-          source_name: '维语影院',
-        })),
-        page: publicData.page,
-        pagecount: publicData.pagecount,
-        total: publicData.total,
-      },
-      { headers: cacheHeaders }
-    );
-  } catch (error) {
-    const message =
-      error instanceof Error && error.name === 'AbortError'
-        ? '维语源超时，请稍后重试'
-        : '维语源暂时不可用，请稍后重试';
-    return NextResponse.json({ code: 503, message, list: [] }, { status: 503 });
-  }
+  return NextResponse.json(
+    { code: 503, message: '维语源暂时不可用，请稍后重试', list: [] },
+    { status: 503 }
+  );
 }

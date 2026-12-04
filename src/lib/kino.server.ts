@@ -203,11 +203,34 @@ export async function resolveKinoPlayUrl(
   return (payload.url || '').trim();
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  return (
+    hostname === '127.0.0.1' ||
+    hostname === 'localhost' ||
+    hostname === '::1' ||
+    hostname === '0.0.0.0'
+  );
+}
+
+/** 生产环境（Cloudflare Pages）不要去打本机 8790 */
+export function shouldTryLocalProvide(): boolean {
+  try {
+    const host = new URL(LOCALKINO_API).hostname;
+    if (!isLoopbackHost(host)) return true;
+    // 显式配置了公网 LOCALKINO_API 才会在生产打；loopback 仅开发机
+    return process.env.NODE_ENV !== 'production';
+  } catch {
+    return false;
+  }
+}
+
 /** 尝试本地 provide.php（超时快速失败，避免拖垮 Cloudflare） */
 export async function tryLocalProvide(
   searchParams: URLSearchParams,
   timeoutMs = 2500
 ): Promise<Response | null> {
+  if (!shouldTryLocalProvide()) return null;
+
   try {
     const upstream = new URL(LOCALKINO_API);
     searchParams.forEach((value, key) => {

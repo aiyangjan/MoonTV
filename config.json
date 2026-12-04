@@ -87,7 +87,7 @@
     },
     "localkino": {
       "api": "http://127.0.0.1:8790/provide.php",
-      "name": "本地维语影院"
+      "name": "维语影院"
     }
   }
 }

@@ -1212,6 +1212,15 @@ function PlayPageClient() {
       setError('视频地址无效');
       return;
     }
+
+    // 维语源在 Cloudflare 上拿不到 m3u8 时，episodes 会是影幕站直链 → 跳转观看
+    if (
+      currentSource === 'localkino' &&
+      /kino\.orgnal\.cn\/#\/play\//i.test(videoUrl)
+    ) {
+      window.location.href = videoUrl;
+      return;
+    }
     console.log(videoUrl);
 
     // 检测是否为WebKit浏览器

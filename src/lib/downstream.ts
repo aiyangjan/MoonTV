@@ -1,4 +1,12 @@
 import { API_CONFIG, ApiSite, getConfig } from '@/lib/config';
+import {
+  buildMacCmsFromPublicMovie,
+  fetchKinoPublicMovie,
+  fetchKinoPublicMovies,
+  kinoWebPlayUrl,
+  resolveKinoPlayUrl,
+  tryLocalProvide,
+} from '@/lib/kino.server';
 import { SearchResult } from '@/lib/types';
 import { cleanHtmlTags } from '@/lib/utils';
 
@@ -15,10 +23,223 @@ interface ApiSearchItem {
   type_name?: string;
 }
 
+function isLocalkino(apiSite: ApiSite): boolean {
+  return apiSite.key === 'localkino';
+}
+
+function mapCmsItemToResult(
+  item: ApiSearchItem,
+  apiSite: ApiSite
+): SearchResult {
+  let episodes: string[] = [];
+  if (item.vod_play_url) {
+    const m3u8Regex = /\$(https?:\/\/[^"'\s]+)/g;
+    const vod_play_url_array = item.vod_play_url.split('$$$');
+    vod_play_url_array.forEach((url: string) => {
+      const matches = url.match(m3u8Regex) || [];
+      if (matches.length > episodes.length) {
+        episodes = matches;
+      }
+    });
+  }
+  episodes = Array.from(new Set(episodes)).map((link: string) => {
+    link = link.substring(1);
+    const parenIndex = link.indexOf('(');
+    return parenIndex > 0 ? link.substring(0, parenIndex) : link;
+  });
+
+  return {
+    id: item.vod_id.toString(),
+    title: item.vod_name.trim().replace(/\s+/g, ' '),
+    poster: item.vod_pic,
+    episodes,
+    source: apiSite.key,
+    source_name: apiSite.name,
+    class: item.vod_class,
+    year: item.vod_year ? item.vod_year.match(/\d{4}/)?.[0] || '' : 'unknown',
+    desc: cleanHtmlTags(item.vod_content || ''),
+    type_name: item.type_name,
+    douban_id: item.vod_douban_id,
+  };
+}
+
+/** localkino：本地 provide → 线上公开 API */
+async function searchLocalkino(
+  apiSite: ApiSite,
+  query: string
+): Promise<SearchResult[]> {
+  const params = new URLSearchParams({
+    ac: 'videolist',
+    wd: query,
+    pg: '1',
+  });
+  const localResp = await tryLocalProvide(params, 2500);
+  if (localResp) {
+    try {
+      const data = await localResp.json();
+      if (data?.list?.length) {
+        return (data.list as ApiSearchItem[]).map((item) =>
+          mapCmsItemToResult(item, apiSite)
+        );
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const publicData = await fetchKinoPublicMovies({
+    keyword: query,
+    page: 1,
+    pageSize: 20,
+  });
+  return publicData.list.map((item) => ({
+    id: item.id,
+    title: item.title,
+    poster: item.poster,
+    episodes: [],
+    source: apiSite.key,
+    source_name: apiSite.name,
+    year: item.year || 'unknown',
+    desc: '',
+    type_name: item.type_name,
+  }));
+}
+
+async function detailLocalkino(
+  apiSite: ApiSite,
+  id: string
+): Promise<SearchResult> {
+  const params = new URLSearchParams({
+    ac: 'videolist',
+    ids: id,
+  });
+  const localResp = await tryLocalProvide(params, 3000);
+  if (localResp) {
+    try {
+      const data = await localResp.json();
+      if (data?.list?.length) {
+        const mapped = mapCmsItemToResult(
+          data.list[0] as ApiSearchItem,
+          apiSite
+        );
+        // 本地 play.php 在 Cloudflare 不可达：把 127.0.0.1 播放地址解析成公网直链
+        if (mapped.episodes.length > 0) {
+          const resolved = await Promise.all(
+            mapped.episodes.map(async (ep) => {
+              if (!/127\.0\.0\.1|localhost/i.test(ep)) return ep;
+              try {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 4000);
+                const resp = await fetch(ep, {
+                  method: 'GET',
+                  redirect: 'manual',
+                  signal: controller.signal,
+                });
+                clearTimeout(timeoutId);
+                const loc = resp.headers.get('Location') || '';
+                if (loc.startsWith('http')) {
+                  // proxy.php?u=base64 → 还原
+                  try {
+                    const u = new URL(loc);
+                    const encoded = u.searchParams.get('u');
+                    if (encoded) {
+                      const raw = atob(encoded);
+                      if (raw.startsWith('http')) return raw;
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  return loc;
+                }
+              } catch {
+                // ignore
+              }
+              return ep;
+            })
+          );
+          mapped.episodes = resolved.filter(
+            (u) => u && !/127\.0\.0\.1|localhost/i.test(u)
+          );
+        }
+        if (mapped.episodes.length > 0) return mapped;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const movie = await fetchKinoPublicMovie(id);
+  if (!movie) {
+    throw new Error('维语影片不存在或已下线');
+  }
+
+  const byEp = new Map<number, string>();
+  for (const src of movie.sources || []) {
+    const ep = Math.max(1, src.episode || 1);
+    if (!byEp.has(ep)) byEp.set(ep, src.url);
+  }
+  const playUrls: string[] = [];
+  const epList = Array.from(byEp.keys()).sort((a, b) => a - b);
+  for (const ep of epList) {
+    const raw = byEp.get(ep) || '';
+    try {
+      const resolved = await resolveKinoPlayUrl(raw, id);
+      if (resolved) playUrls.push(resolved);
+      else if (/^https?:\/\//i.test(raw)) playUrls.push(raw);
+    } catch {
+      if (/^https?:\/\//i.test(raw)) playUrls.push(raw);
+    }
+  }
+
+  if (playUrls.length === 0) {
+    // 线上公开详情被会员锁住、又无本地 provide：返回影幕站直链供播放页跳转
+    return {
+      id: String(movie.id),
+      title: movie.name,
+      poster: movie.cover?.startsWith('http')
+        ? movie.cover
+        : `https://kino.orgnal.cn${
+            (movie.cover || '').startsWith('/')
+              ? movie.cover
+              : `/${movie.cover || ''}`
+          }`,
+      episodes: [kinoWebPlayUrl(String(movie.id), 1)],
+      source: apiSite.key,
+      source_name: apiSite.name,
+      year: movie.year != null ? String(movie.year) : 'unknown',
+      desc: movie.intro || '',
+      type_name: movie.type,
+    };
+  }
+
+  const vod = buildMacCmsFromPublicMovie(movie, playUrls);
+  return mapCmsItemToResult(
+    {
+      ...vod,
+      vod_id: String(vod.vod_id),
+      vod_name: String(vod.vod_name),
+      vod_pic: String(vod.vod_pic || ''),
+      vod_play_url: String(vod.vod_play_url || ''),
+      vod_year: String(vod.vod_year || ''),
+      vod_content: String(vod.vod_content || ''),
+      type_name: String(vod.type_name || ''),
+    } as ApiSearchItem,
+    apiSite
+  );
+}
+
 export async function searchFromApi(
   apiSite: ApiSite,
   query: string
 ): Promise<SearchResult[]> {
+  if (isLocalkino(apiSite)) {
+    try {
+      return await searchLocalkino(apiSite, query);
+    } catch {
+      return [];
+    }
+  }
+
   try {
     const apiBaseUrl = apiSite.api;
     const apiUrl =
@@ -194,6 +415,10 @@ export async function getDetailFromApi(
   apiSite: ApiSite,
   id: string
 ): Promise<SearchResult> {
+  if (isLocalkino(apiSite)) {
+    return detailLocalkino(apiSite, id);
+  }
+
   if (apiSite.detail) {
     return handleSpecialSourceDetail(id, apiSite);
   }

@@ -1,11 +1,9 @@
 import { NextResponse } from 'next/server';
 
 import { getCacheTime } from '@/lib/config';
+import { fetchKinoPublicMovies, tryLocalProvide } from '@/lib/kino.server';
 
 export const runtime = 'edge';
-
-const LOCALKINO_API =
-  process.env.LOCALKINO_API || 'http://127.0.0.1:8790/provide.php';
 
 interface ProvideListItem {
   vod_id: number;
@@ -34,6 +32,29 @@ function parseEpisodes(remarks?: string): number {
   return 1;
 }
 
+function mapLocalList(data: ProvideListResponse) {
+  const list = (data.list || []).map((item) => ({
+    id: String(item.vod_id),
+    title: item.vod_name,
+    poster: item.vod_pic || '',
+    rate: item.vod_score || '',
+    year: item.vod_year || '',
+    episodes: parseEpisodes(item.vod_remarks),
+    type_name: item.type_name || '',
+    source: 'localkino',
+    source_name: '维语影院',
+  }));
+
+  return {
+    code: 200,
+    message: '获取成功',
+    list,
+    page: data.page || 1,
+    pagecount: data.pagecount || 1,
+    total: data.total || list.length,
+  };
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const typeId = searchParams.get('t') || '';
@@ -44,85 +65,63 @@ export async function GET(request: Request) {
   );
   const keyword = (searchParams.get('wd') || '').trim();
 
-  const upstream = new URL(LOCALKINO_API);
-  upstream.searchParams.set('ac', 'list');
-  upstream.searchParams.set('pg', String(page));
-  upstream.searchParams.set('pagesize', String(pageSize));
-  if (typeId && typeId !== '0') {
-    upstream.searchParams.set('t', typeId);
-  }
-  if (keyword) {
-    upstream.searchParams.set('wd', keyword);
+  const cacheTime = await getCacheTime();
+  const cacheHeaders = {
+    'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+    'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+    'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+  };
+
+  // 1) 优先本地 provide（开发机 / Tunnel）
+  const localParams = new URLSearchParams({
+    ac: 'list',
+    pg: String(page),
+    pagesize: String(pageSize),
+  });
+  if (typeId && typeId !== '0') localParams.set('t', typeId);
+  if (keyword) localParams.set('wd', keyword);
+
+  const localResp = await tryLocalProvide(localParams, 2200);
+  if (localResp) {
+    try {
+      const data = (await localResp.json()) as ProvideListResponse;
+      if (data && Array.isArray(data.list)) {
+        return NextResponse.json(mapLocalList(data), { headers: cacheHeaders });
+      }
+    } catch {
+      // fall through to public API
+    }
   }
 
+  // 2) 回退线上 kino.orgnal.cn 公开列表（Cloudflare 可用）
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 15000);
-    const response = await fetch(upstream.toString(), {
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-      },
-      cache: 'no-store',
+    const publicData = await fetchKinoPublicMovies({
+      typeId,
+      page,
+      pageSize,
+      keyword,
     });
-    clearTimeout(timeoutId);
 
-    if (!response.ok) {
-      return NextResponse.json(
-        { code: response.status, message: '本地维语源请求失败', list: [] },
-        { status: 502 }
-      );
-    }
-
-    const data = (await response.json()) as ProvideListResponse;
-    if (!data || data.code === 0 || !Array.isArray(data.list)) {
-      return NextResponse.json({
-        code: 200,
-        message: data?.msg || '暂无数据',
-        list: [],
-        page: 1,
-        pagecount: 0,
-        total: 0,
-      });
-    }
-
-    const list = data.list.map((item) => ({
-      id: String(item.vod_id),
-      title: item.vod_name,
-      poster: item.vod_pic || '',
-      rate: item.vod_score || '',
-      year: item.vod_year || '',
-      episodes: parseEpisodes(item.vod_remarks),
-      type_name: item.type_name || '',
-      source: 'localkino',
-      source_name: '本地维语影院',
-    }));
-
-    const cacheTime = await getCacheTime();
     return NextResponse.json(
       {
         code: 200,
         message: '获取成功',
-        list,
-        page: data.page || page,
-        pagecount: data.pagecount || 1,
-        total: data.total || list.length,
+        list: publicData.list.map((item) => ({
+          ...item,
+          source: 'localkino',
+          source_name: '维语影院',
+        })),
+        page: publicData.page,
+        pagecount: publicData.pagecount,
+        total: publicData.total,
       },
-      {
-        headers: {
-          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
-          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
-        },
-      }
+      { headers: cacheHeaders }
     );
   } catch (error) {
     const message =
       error instanceof Error && error.name === 'AbortError'
-        ? '本地维语源超时，请确认 8790 服务已启动'
-        : '本地维语源不可用，请确认 8790 服务已启动';
+        ? '维语源超时，请稍后重试'
+        : '维语源暂时不可用，请稍后重试';
     return NextResponse.json({ code: 503, message, list: [] }, { status: 503 });
   }
 }

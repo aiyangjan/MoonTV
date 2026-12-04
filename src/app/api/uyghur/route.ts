@@ -65,7 +65,12 @@ export async function GET(request: Request) {
   );
   const keyword = (searchParams.get('wd') || '').trim();
 
-  const cacheTime = await getCacheTime();
+  let cacheTime = 7200;
+  try {
+    cacheTime = await getCacheTime();
+  } catch {
+    // 配置读取失败时用默认缓存，避免拖垮整个接口
+  }
   const cacheHeaders = {
     'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
     'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,

@@ -2,7 +2,16 @@
 
 'use client';
 
-import { Clover, Film, Home, Menu, Search, Star, Tv } from 'lucide-react';
+import {
+  Clover,
+  Film,
+  Home,
+  Languages,
+  Menu,
+  Search,
+  Star,
+  Tv,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -140,6 +149,11 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
       label: '综艺',
       href: '/douban?type=show',
     },
+    {
+      icon: Languages,
+      label: '维语',
+      href: '/uyghur',
+    },
   ]);
 
   useEffect(() => {
@@ -247,7 +261,10 @@ const Sidebar = ({ onToggle, activePath = '/' }: SidebarProps) => {
 
                   const isActive =
                     decodedActive === decodedItemHref ||
+                    (item.href === '/uyghur' &&
+                      decodedActive.startsWith('/uyghur')) ||
                     (decodedActive.startsWith('/douban') &&
+                      !!typeMatch &&
                       decodedActive.includes(`type=${typeMatch}`));
                   const Icon = item.icon;
                   return (

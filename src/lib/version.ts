@@ -2,7 +2,7 @@
 
 'use client';
 
-const CURRENT_VERSION = '20250804231933';
+const CURRENT_VERSION = '20261205015234';
 
 // 版本检查结果枚举
 export enum UpdateStatus {
@@ -11,10 +11,10 @@ export enum UpdateStatus {
   FETCH_FAILED = 'fetch_failed', // 获取失败
 }
 
-// 远程版本检查URL配置
+// 远程版本检查URL配置（原 senshinya 上游已失效，改用当前 fork）
 const VERSION_CHECK_URLS = [
-  'https://ghfast.top/raw.githubusercontent.com/senshinya/MoonTV/main/VERSION.txt',
-  'https://raw.githubusercontent.com/senshinya/MoonTV/main/VERSION.txt',
+  'https://raw.githubusercontent.com/aiyangjan/MoonTV/main/VERSION.txt',
+  'https://cdn.jsdelivr.net/gh/aiyangjan/MoonTV@main/VERSION.txt',
 ];
 
 /**
@@ -37,8 +37,7 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
 
     // 如果两个URL都失败，返回获取失败状态
     return UpdateStatus.FETCH_FAILED;
-  } catch (error) {
-    console.error('版本检查失败:', error);
+  } catch {
     return UpdateStatus.FETCH_FAILED;
   }
 }
@@ -56,21 +55,18 @@ async function fetchVersionFromUrl(url: string): Promise<string | null> {
     const response = await fetch(url, {
       method: 'GET',
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'text/plain',
-      },
     });
 
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      return null;
     }
 
     const version = await response.text();
     return version.trim();
-  } catch (error) {
-    console.warn(`从 ${url} 获取版本信息失败:`, error);
+  } catch {
+    // 超时 / 网络失败属预期降级路径，不刷控制台
     return null;
   }
 }

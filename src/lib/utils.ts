@@ -29,15 +29,119 @@ export function getImageProxyUrl(): string | null {
 }
 
 /**
+ * 本机 / 内网地址经服务端代理会打到 Next 进程本机，应直接由浏览器加载
+ */
+function isLocalOrPrivateImageUrl(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    if (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '0.0.0.0'
+    ) {
+      return true;
+    }
+    // RFC1918 / link-local
+    if (/^10\.\d+\.\d+\.\d+$/.test(hostname)) return true;
+    if (/^192\.168\.\d+\.\d+$/.test(hostname)) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(hostname)) return true;
+    if (/^169\.254\.\d+\.\d+$/.test(hostname)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 本地 Kino 封面代理未启动时，从 cover.php?u= 还原真实远程地址
+ * 例: http://127.0.0.1:8790/cover.php?u=https%3A%2F%2Fkino.orgnal.cn%2F...
+ */
+function unwrapLocalCoverProxy(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const isLocalHost =
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '::1';
+    if (!isLocalHost) return url;
+    if (!parsed.pathname.includes('cover.php')) return url;
+
+    const remote = parsed.searchParams.get('u');
+    if (!remote) return url;
+
+    // cover.php 的 u 可能仍是编码串
+    const decoded = decodeURIComponent(remote);
+    // 校验还原结果是合法 http(s) URL
+    const remoteUrl = new URL(decoded);
+    if (remoteUrl.protocol !== 'http:' && remoteUrl.protocol !== 'https:') {
+      return url;
+    }
+    return remoteUrl.toString();
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * 豆瓣图床需要 Referer，必须走本站 image-proxy；其它 CDN 直连，避免上游挂了刷 500
+ */
+function needsImageProxy(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return (
+      /(^|\.)doubanio\.com$/i.test(hostname) ||
+      /(^|\.)douban\.com$/i.test(hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 已知长期不可达的封面图床，直接跳过请求（避免控制台 ERR_CONNECTION_*）
+ */
+function isDeadImageHost(url: string): boolean {
+  try {
+    const { hostname } = new URL(url);
+    return (
+      hostname === 'www.imgzy360.com' ||
+      hostname === 'imgzy360.com' ||
+      /(^|\.)imgzy360\.com$/i.test(hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 处理图片 URL，如果设置了图片代理则使用代理
  */
 export function processImageUrl(originalUrl: string): string {
   if (!originalUrl) return originalUrl;
 
-  const proxyUrl = getImageProxyUrl();
-  if (!proxyUrl) return originalUrl;
+  // 本机 cover.php 未启动时回退到远程原图
+  const normalizedUrl = unwrapLocalCoverProxy(originalUrl);
 
-  return `${proxyUrl}${encodeURIComponent(originalUrl)}`;
+  // 失效图床：返回空，由卡片展示占位，不再发起请求
+  if (isDeadImageHost(normalizedUrl)) {
+    return '';
+  }
+
+  // 仍是本机 / 内网地址则不要走服务端代理
+  if (isLocalOrPrivateImageUrl(normalizedUrl)) {
+    return normalizedUrl;
+  }
+
+  // 非豆瓣封面不走代理（如 imgzy360 上游常不可达，代理只会 500）
+  if (!needsImageProxy(normalizedUrl)) {
+    return normalizedUrl;
+  }
+
+  const proxyUrl = getImageProxyUrl();
+  if (!proxyUrl) return normalizedUrl;
+
+  return `${proxyUrl}${encodeURIComponent(normalizedUrl)}`;
 }
 
 /**

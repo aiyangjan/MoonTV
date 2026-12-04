@@ -604,7 +604,14 @@ function PlayPageClient() {
           `/api/detail?source=${source}&id=${id}`
         );
         if (!detailResponse.ok) {
-          throw new Error('获取视频详情失败');
+          let message = '获取视频详情失败';
+          try {
+            const errBody = await detailResponse.json();
+            if (errBody?.error) message = String(errBody.error);
+          } catch {
+            // ignore parse errors
+          }
+          throw new Error(message);
         }
         const detailData = (await detailResponse.json()) as SearchResult;
         setAvailableSources([detailData]);
@@ -665,7 +672,8 @@ function PlayPageClient() {
           : '🔍 正在搜索播放源...'
       );
 
-      let sourcesInfo = await fetchSourcesData(searchTitle || videoTitle);
+      const queryTitle = searchTitle || videoTitle;
+      let sourcesInfo = await fetchSourcesData(queryTitle);
       if (
         currentSource &&
         currentId &&
@@ -673,10 +681,27 @@ function PlayPageClient() {
           (source) => source.source === currentSource && source.id === currentId
         )
       ) {
-        sourcesInfo = await fetchSourceDetail(currentSource, currentId);
+        const detailResults = await fetchSourceDetail(currentSource, currentId);
+        if (detailResults.length > 0) {
+          // 合并详情，而不是覆盖已有搜索结果
+          const merged = [...detailResults];
+          for (const item of sourcesInfo) {
+            if (
+              !merged.some((s) => s.source === item.source && s.id === item.id)
+            ) {
+              merged.push(item);
+            }
+          }
+          sourcesInfo = merged;
+        }
+        // 详情失败（如源已下线）时保留搜索结果，后续自动换源
       }
       if (sourcesInfo.length === 0) {
-        setError('未找到匹配结果');
+        setError(
+          currentSource
+            ? `播放源「${currentSource}」不可用，且未能按片名匹配到其他源。请回首页搜索后重试。`
+            : '未找到匹配结果'
+        );
         setLoading(false);
         return;
       }
@@ -690,9 +715,9 @@ function PlayPageClient() {
         if (target) {
           detailData = target;
         } else {
-          setError('未找到匹配结果');
-          setLoading(false);
-          return;
+          // 原源失效：改用搜索到的其他源，而不是直接报错
+          setLoadingMessage('原播放源不可用，正在切换其他源...');
+          needPreferRef.current = true;
         }
       }
 
@@ -1200,7 +1225,7 @@ function PlayPageClient() {
       artPlayerRef.current.title = `${videoTitle} - 第${
         currentEpisodeIndex + 1
       }集`;
-      artPlayerRef.current.poster = videoCover;
+      artPlayerRef.current.poster = processImageUrl(videoCover);
       if (artPlayerRef.current?.video) {
         ensureVideoSource(
           artPlayerRef.current.video as HTMLVideoElement,
@@ -1228,7 +1253,7 @@ function PlayPageClient() {
       artPlayerRef.current = new Artplayer({
         container: artRef.current,
         url: videoUrl,
-        poster: videoCover,
+        poster: processImageUrl(videoCover),
         volume: 0.7,
         isLive: false,
         muted: false,
@@ -1933,17 +1958,20 @@ function PlayPageClient() {
           <div className='hidden md:block md:col-span-1 md:order-first'>
             <div className='pl-0 py-4 pr-6'>
               <div className='bg-gray-300 dark:bg-gray-700 aspect-[2/3] flex items-center justify-center rounded-xl overflow-hidden'>
-                {videoCover ? (
-                  <img
-                    src={processImageUrl(videoCover)}
-                    alt={videoTitle}
-                    className='w-full h-full object-cover'
-                  />
-                ) : (
-                  <span className='text-gray-600 dark:text-gray-400'>
-                    封面图片
-                  </span>
-                )}
+                {(() => {
+                  const coverSrc = processImageUrl(videoCover);
+                  return coverSrc ? (
+                    <img
+                      src={coverSrc}
+                      alt={videoTitle}
+                      className='w-full h-full object-cover'
+                    />
+                  ) : (
+                    <span className='text-gray-600 dark:text-gray-400'>
+                      封面图片
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           </div>

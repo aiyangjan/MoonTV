@@ -35,6 +35,8 @@ interface VideoCardProps {
   rate?: string;
   items?: SearchResult[];
   type?: string;
+  /** 首屏 LCP 图可传 true，消除 Next Image priority 警告 */
+  priority?: boolean;
 }
 
 export default function VideoCard({
@@ -54,10 +56,12 @@ export default function VideoCard({
   rate,
   items,
   type = '',
+  priority = false,
 }: VideoCardProps) {
   const router = useRouter();
   const [favorited, setFavorited] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
 
   const isAggregate = from === 'search' && !!items?.length;
 
@@ -111,6 +115,13 @@ export default function VideoCard({
       ? 'movie'
       : 'tv'
     : type;
+  const posterSrc = processImageUrl(actualPoster);
+  const showPoster = !!posterSrc && !imageFailed;
+
+  useEffect(() => {
+    setImageFailed(false);
+    setIsLoading(false);
+  }, [posterSrc]);
 
   // 获取收藏状态
   useEffect(() => {
@@ -203,11 +214,13 @@ export default function VideoCard({
         }${actualSearchType ? `&stype=${actualSearchType}` : ''}`
       );
     } else if (actualSource && actualId) {
+      // 继续观看等场景开启 prefer：原源失效时可自动换到其他可用源
+      const enablePrefer = isAggregate || from === 'playrecord';
       router.push(
         `/play?source=${actualSource}&id=${actualId}&title=${encodeURIComponent(
           actualTitle
         )}${actualYear ? `&year=${actualYear}` : ''}${
-          isAggregate ? '&prefer=true' : ''
+          enablePrefer ? '&prefer=true' : ''
         }${
           actualQuery ? `&stitle=${encodeURIComponent(actualQuery.trim())}` : ''
         }${actualSearchType ? `&stype=${actualSearchType}` : ''}`
@@ -274,17 +287,26 @@ export default function VideoCard({
     >
       {/* 海报容器 */}
       <div className='relative aspect-[2/3] overflow-hidden rounded-lg'>
-        {/* 骨架屏 */}
-        {!isLoading && <ImagePlaceholder aspectRatio='aspect-[2/3]' />}
+        {/* 骨架屏 / 失效封面占位 */}
+        {(!isLoading || !showPoster) && (
+          <ImagePlaceholder aspectRatio='aspect-[2/3]' />
+        )}
         {/* 图片 */}
-        <Image
-          src={processImageUrl(actualPoster)}
-          alt={actualTitle}
-          fill
-          className='object-cover'
-          referrerPolicy='no-referrer'
-          onLoadingComplete={() => setIsLoading(true)}
-        />
+        {showPoster && (
+          <Image
+            src={posterSrc}
+            alt={actualTitle}
+            fill
+            className='object-cover'
+            referrerPolicy='no-referrer'
+            priority={priority}
+            onLoad={() => setIsLoading(true)}
+            onError={() => {
+              setImageFailed(true);
+              setIsLoading(true);
+            }}
+          />
+        )}
 
         {/* 悬浮遮罩 */}
         <div className='absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 transition-opacity duration-300 ease-in-out group-hover:opacity-100' />

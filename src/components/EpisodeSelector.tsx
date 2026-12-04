@@ -475,6 +475,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                     const isCurrentSource =
                       source.source?.toString() === currentSource?.toString() &&
                       source.id?.toString() === currentId?.toString();
+                    const posterSrc = processImageUrl(source.poster || '');
                     return (
                       <div
                         key={`${source.source}-${source.id}`}
@@ -490,9 +491,9 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
                       >
                         {/* 封面 */}
                         <div className='flex-shrink-0 w-12 h-20 bg-gray-300 dark:bg-gray-600 rounded overflow-hidden'>
-                          {source.episodes && source.episodes.length > 0 && (
+                          {posterSrc && source.episodes?.length > 0 && (
                             <img
-                              src={processImageUrl(source.poster)}
+                              src={posterSrc}
                               alt={source.title}
                               className='w-full h-full object-cover'
                               onError={(e) => {

@@ -10,7 +10,7 @@ export const KINO_PUBLIC_API =
   process.env.KINO_PUBLIC_API || 'https://kino.orgnal.cn/api/';
 
 export const LOCALKINO_API =
-  process.env.LOCALKINO_API || 'http://127.0.0.1:8790/provide.php';
+  process.env.LOCALKINO_API || 'https://kino.aike.ink/moontv-cms/provide.php';
 
 /** 影幕前台会员 Bearer（可选，配置后 Cloudflare 上也能取到播放线路） */
 export const KINO_AUTH_TOKEN = process.env.KINO_AUTH_TOKEN || '';

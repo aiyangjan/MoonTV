@@ -86,7 +86,7 @@
       "name": "小猫咪资源"
     },
     "localkino": {
-      "api": "http://127.0.0.1:8790/provide.php",
+      "api": "https://kino.aike.ink/moontv-cms/provide.php",
       "name": "维语影院"
     }
   }

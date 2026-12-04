@@ -113,7 +113,7 @@ async function detailLocalkino(
     ac: 'videolist',
     ids: id,
   });
-  const localResp = await tryLocalProvide(params, 3000);
+  const localResp = await tryLocalProvide(params, 8000);
   if (localResp) {
     try {
       const data = await localResp.json();
